@@ -1,0 +1,7 @@
+{
+  "name": "PatiDostu  Evcil Hayvan Sahiplendirme",
+  "description": "Evcil hayvanlar için sıcak bir yuva bulmanıza yardımcı olan, güvenli ve kolay kullanımlı sahiplendirme platformu.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

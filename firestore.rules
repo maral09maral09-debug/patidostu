@@ -1,0 +1,141 @@
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: userId (uid)
+// Fields:
+//   - uid: string (required)
+//   - displayName: string (required)
+//   - email: string (required, email format)
+//   - photoURL: string (optional)
+//   - phoneNumber: string (optional)
+//   - bio: string (optional)
+//   - city: string (optional)
+//   - petPreferences: string (optional)
+//   - createdAt: timestamp (required)
+//   - updatedAt: timestamp (optional)
+//
+// Collection: pets
+// Document ID: petId
+// Fields:
+//   - ownerId: string (required)
+//   - name: string (required)
+//   - type: string (required, enum: ["Kedi", "Köpek", "Kuş", "Tavşan", "Diğer"])
+//   - breed: string (required)
+//   - age: string (optional)
+//   - gender: string (optional, enum: ["Erkek", "Dişi"])
+//   - description: string (optional)
+//   - images: list (optional)
+//   - city: string (required)
+//   - status: string (required, enum: ["Müsait", "Sahiplendirildi"])
+//   - createdAt: timestamp (required)
+//
+// Collection: chatRooms
+// Document ID: roomId
+// Fields:
+//   - petId: string (required)
+//   - participants: list (required, UIDs)
+//   - lastMessage: string (optional)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: chatRooms/{roomId}/messages
+// Document ID: messageId
+// Fields:
+//   - senderId: string (required)
+//   - text: string (required)
+//   - createdAt: timestamp (required)
+//
+// ===============================================================
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.ownerId;
+    }
+
+    function isParticipant(participants) {
+      return isAuthenticated() && request.auth.uid in participants;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUser(data) {
+      return data.uid is string && data.uid.size() > 0 && data.uid.size() < 128 &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() < 100 &&
+             data.email is string && isValidEmail(data.email) && data.email.size() < 100 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() < 1000)) &&
+             (!('city' in data) || (data.city is string && data.city.size() < 100)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() < 20)) &&
+             (!('petPreferences' in data) || (data.petPreferences is string && data.petPreferences.size() < 500));
+    }
+
+    function isValidPet(data) {
+      return data.ownerId is string && data.ownerId.size() > 0 &&
+             data.name is string && data.name.size() > 0 &&
+             data.type in ["Kedi", "Köpek", "Kuş", "Tavşan", "Diğer"] &&
+             data.city is string && data.city.size() > 0 &&
+             data.status in ["Müsait", "Sahiplendirildi"];
+    }
+
+    function isValidChatRoom(data) {
+      return data.petId is string && data.participants is list && data.participants.size() == 2;
+    }
+
+    function isValidMessage(data) {
+      return data.senderId == request.auth.uid && data.text is string && data.text.size() > 0;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data);
+    }
+
+    match /pets/{petId} {
+      allow read: if true; // Publicly readable for adoption
+      allow create: if isAuthenticated() && isValidPet(request.resource.data) && request.resource.data.ownerId == request.auth.uid;
+      allow update: if isDocOwner() && isValidPet(request.resource.data);
+      allow delete: if isDocOwner();
+    }
+
+    match /chatRooms/{roomId} {
+      allow read: if isParticipant(resource.data.participants);
+      allow create: if isAuthenticated() && isValidChatRoom(request.resource.data) && request.auth.uid in request.resource.data.participants;
+      allow update: if isParticipant(resource.data.participants);
+      
+      match /messages/{messageId} {
+        allow read: if isParticipant(get(/databases/$(database)/documents/chatRooms/$(roomId)).data.participants);
+        allow create: if isParticipant(get(/databases/$(database)/documents/chatRooms/$(roomId)).data.participants) && isValidMessage(request.resource.data);
+      }
+    }
+  }
+}
